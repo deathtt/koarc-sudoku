@@ -3,10 +3,8 @@ import {
   ref,
   set,
   get,
-  push,
   onValue,
   update,
-  serverTimestamp,
   runTransaction,
   off,
 } from "firebase/database";
@@ -20,31 +18,30 @@ export interface RoomPlayer {
   uid: string;
   name: string;
   joinedAt: number;
-  finishedAt?: number;   // race mode: when they finished (ms since room start)
-  progress?: number;     // 0-81, cells filled — for a simple progress bar
+  finishedAt?: number;
+  progress?: number;
 }
 
 export interface Room {
-  code: string;               // 6-char join code, works for public or private
+  code: string;
   hostUid: string;
   mode: RoomMode;
   visibility: RoomVisibility;
-  maxPlayers: number;          // hard cap: 10
+  maxPlayers: number;
   status: "waiting" | "active" | "finished";
   puzzle: Grid;
-  solution: Grid;              // only readable by server-side rules ideally;
-                                // see README security-rules note
+  solution: Grid;
   players: Record<string, RoomPlayer>;
-  sharedGrid?: Grid;            // co-op mode only: the one grid everyone edits
+  sharedGrid?: Grid;
   createdAt: number;
 }
 
 const MAX_PLAYERS = 10;
+const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function randomRoomCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no ambiguous chars (0/O, 1/I)
   let code = "";
-  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 6; i++) code += ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)];
   return code;
 }
 
@@ -55,58 +52,68 @@ export async function createRoom(opts: {
   visibility: RoomVisibility;
   difficulty: string;
 }): Promise<string> {
-  const code = randomRoomCode();
-  const seed = `room:${code}:${Date.now()}`;
-  const { puzzle, solution } = generatePuzzle(seed, opts.difficulty);
+  if (!opts.hostUid) throw new Error("Sign in before creating a room.");
+  const supportedDifficulties = ["easy", "medium", "hard"];
+  if (!supportedDifficulties.includes(opts.difficulty)) throw new Error("Choose a valid puzzle difficulty.");
 
-  const room: Room = {
-    code,
-    hostUid: opts.hostUid,
-    mode: opts.mode,
-    visibility: opts.visibility,
-    maxPlayers: MAX_PLAYERS,
-    status: "waiting",
-    puzzle,
-    solution,
-    players: {
-      [opts.hostUid]: { uid: opts.hostUid, name: opts.hostName, joinedAt: Date.now(), progress: 0 },
-    },
-    sharedGrid: opts.mode === "coop" ? puzzle.map(r => r.slice()) : undefined,
-    createdAt: Date.now(),
-  };
-
-  await set(ref(rtdb, `rooms/${code}`), room);
-
-  if (opts.visibility === "public") {
-    await set(ref(rtdb, `publicRoomIndex/${code}`), {
+  // Use a transaction to avoid replacing another room if two hosts happen to
+  // generate the same six-character code. RTDB rejects undefined properties,
+  // so only include sharedGrid for co-op rooms.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = randomRoomCode();
+    const now = Date.now();
+    const { puzzle, solution } = generatePuzzle(`room:${code}:${now}`, opts.difficulty);
+    const room: Room = {
       code,
+      hostUid: opts.hostUid,
       mode: opts.mode,
-      difficulty: opts.difficulty,
-      playerCount: 1,
+      visibility: opts.visibility,
       maxPlayers: MAX_PLAYERS,
-      createdAt: Date.now(),
-    });
-  }
+      status: "waiting",
+      puzzle,
+      solution,
+      players: {
+        [opts.hostUid]: { uid: opts.hostUid, name: opts.hostName || "Player", joinedAt: now, progress: 0 },
+      },
+      ...(opts.mode === "coop" ? { sharedGrid: puzzle.map((row) => row.slice()) } : {}),
+      createdAt: now,
+    };
+    const result = await runTransaction(ref(rtdb, `rooms/${code}`), (existing) => existing === null ? room : undefined);
+    if (!result.committed) continue;
 
-  return code;
+    if (opts.visibility === "public") {
+      await set(ref(rtdb, `publicRoomIndex/${code}`), {
+        code,
+        mode: opts.mode,
+        difficulty: opts.difficulty,
+        playerCount: 1,
+        maxPlayers: MAX_PLAYERS,
+        createdAt: now,
+      });
+    }
+    return code;
+  }
+  throw new Error("Couldn't reserve a unique room code. Please try again.");
 }
 
 export async function joinRoom(code: string, uid: string, name: string): Promise<void> {
-  const roomRef = ref(rtdb, `rooms/${code}`);
+  if (!uid) throw new Error("Sign in before joining a room.");
+  const normalizedCode = code.trim().toUpperCase();
+  if (!/^[A-HJ-NP-Z2-9]{6}$/.test(normalizedCode)) throw new Error("Room codes must be 6 valid characters.");
+  const roomRef = ref(rtdb, `rooms/${normalizedCode}`);
   const snap = await get(roomRef);
   if (!snap.exists()) throw new Error("Room not found. Check the code and try again.");
   const room = snap.val() as Room;
-
-  const currentCount = Object.keys(room.players || {}).length;
-  if (currentCount >= MAX_PLAYERS) throw new Error("This room is full (10/10 players).");
+  const players = room.players || {};
+  if (players[uid]) return;
+  if (Object.keys(players).length >= MAX_PLAYERS) throw new Error("This room is full (10/10 players).");
   if (room.status !== "waiting") throw new Error("This game has already started.");
 
-  await update(ref(rtdb, `rooms/${code}/players/${uid}`), {
-    uid, name, joinedAt: Date.now(), progress: 0,
+  await update(ref(rtdb, `rooms/${normalizedCode}/players/${uid}`), {
+    uid, name: name || "Player", joinedAt: Date.now(), progress: 0,
   });
-
   if (room.visibility === "public") {
-    await update(ref(rtdb, `publicRoomIndex/${code}`), { playerCount: currentCount + 1 });
+    await update(ref(rtdb, `publicRoomIndex/${normalizedCode}`), { playerCount: Object.keys(players).length + 1 });
   }
 }
 
@@ -125,24 +132,22 @@ export function listenToPublicRooms(callback: (rooms: any[]) => void) {
   return () => off(indexRef);
 }
 
-export async function startRoom(code: string): Promise<void> {
-  await update(ref(rtdb, `rooms/${code}`), { status: "active", startedAt: Date.now() });
+export function startRoom(code: string): Promise<void> {
+  return update(ref(rtdb, `rooms/${code}`), { status: "active", startedAt: Date.now() });
 }
 
-// ---- Race mode: each player fills their own copy, first correct finish wins ----
 export async function submitRaceProgress(code: string, uid: string, filledCount: number) {
   await update(ref(rtdb, `rooms/${code}/players/${uid}`), { progress: filledCount });
 }
 
 export async function submitRaceFinish(code: string, uid: string, elapsedMs: number, correct: boolean) {
-  if (!correct) return; // only a correct grid can claim a finish
+  if (!correct) return;
   await runTransaction(ref(rtdb, `rooms/${code}/players/${uid}/finishedAt`), (current) => {
-    if (current) return current; // already finished, don't overwrite
+    if (current) return current;
     return elapsedMs;
   });
 }
 
-// ---- Co-op mode: everyone edits the same shared grid ----
 export async function updateSharedCell(code: string, row: number, col: number, value: number) {
   await update(ref(rtdb, `rooms/${code}/sharedGrid/${row}`), { [col]: value });
 }

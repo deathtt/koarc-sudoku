@@ -1,5 +1,6 @@
 // src/firebase/config.ts
-// Fill in your Firebase config from Console → Project Settings → Your apps.
+// Set these EXPO_PUBLIC_* values in the build environment. Firebase client
+// configuration is public; never put service-account credentials here.
 
 import { Platform } from "react-native";
 import { initializeApp } from "firebase/app";
@@ -7,20 +8,35 @@ import { getAuth, initializeAuth, browserLocalPersistence } from "firebase/auth"
 import { getFirestore } from "firebase/firestore";
 import { getDatabase } from "firebase/database";
 
+const env = {
+  apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
+  databaseURL: process.env.EXPO_PUBLIC_FIREBASE_DATABASE_URL,
+};
+
+export const isFirebaseConfigured = Boolean(
+  env.apiKey && env.authDomain && env.projectId && env.appId && env.databaseURL
+);
+
+// Keep the app renderable before setup is complete, but report a clear error
+// when someone tries to authenticate or use multiplayer.
 const firebaseConfig = {
-  apiKey: "REPLACE_WITH_YOUR_FIREBASE_API_KEY",
-  authDomain: "REPLACE_WITH_YOUR_PROJECT.firebaseapp.com",
-  projectId: "REPLACE_WITH_YOUR_PROJECT_ID",
-  storageBucket: "REPLACE_WITH_YOUR_PROJECT.appspot.com",
-  messagingSenderId: "REPLACE_WITH_YOUR_SENDER_ID",
-  appId: "REPLACE_WITH_YOUR_APP_ID",
-  databaseURL: "https://REPLACE_WITH_YOUR_PROJECT-default-rtdb.firebaseio.com",
+  apiKey: env.apiKey || "not-configured",
+  authDomain: env.authDomain || "not-configured.firebaseapp.com",
+  projectId: env.projectId || "not-configured",
+  storageBucket: env.storageBucket || "not-configured.appspot.com",
+  messagingSenderId: env.messagingSenderId || "not-configured",
+  appId: env.appId || "not-configured",
+  databaseURL: env.databaseURL || "https://not-configured-default-rtdb.firebaseio.com",
 };
 
 export const app = initializeApp(firebaseConfig);
 
 function createAuth() {
-  // Web: browser local storage. Native: AsyncStorage (loaded only on native).
   if (Platform.OS === "web" || typeof document !== "undefined") {
     try {
       return initializeAuth(app, { persistence: browserLocalPersistence });

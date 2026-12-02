@@ -9,80 +9,45 @@ React Native (Expo) Sudoku app — **works on web, iOS, and Android**.
 
 ---
 
+## Authentication and multiplayer setup (required)
+
+The repository intentionally does not contain OAuth credentials. Configure these as build-time environment variables (Vercel Project Settings → Environment Variables for the web app, and the same `EXPO_PUBLIC_*` values in the EAS build profile for native apps). Rebuild/redeploy after changing them.
+
+Firebase Console → Project settings → Your apps → Web app provides the Firebase values:
+
+- `EXPO_PUBLIC_FIREBASE_API_KEY`
+- `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN`
+- `EXPO_PUBLIC_FIREBASE_PROJECT_ID`
+- `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET`
+- `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
+- `EXPO_PUBLIC_FIREBASE_APP_ID`
+- `EXPO_PUBLIC_FIREBASE_DATABASE_URL`
+
+In Firebase Authentication, enable Google and add the deployed Vercel hostname (for example `koarc-sudoku-6pg4.vercel.app`) under **Authorized domains**. Google login on web uses Firebase's Google provider popup. For native Google login, also configure platform OAuth clients and set `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` and `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`. Register the app redirect URI generated from the `koarcsudoku` scheme with the OAuth client as required by the provider.
+
+Discord requires a Discord Developer Application, a registered redirect URI matching the app's `koarcsudoku://oauth` native redirect and deployed web redirect, plus the deployed `discordAuth` Cloud Function:
+
+- `EXPO_PUBLIC_DISCORD_CLIENT_ID`
+- `EXPO_PUBLIC_DISCORD_AUTH_URL` (the full deployed function URL ending in `/discordAuth`)
+
+Set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` as Firebase Functions secrets before deploying the function. Never put the Discord secret in an `EXPO_PUBLIC_*` variable or the app. `functions/index.js` exchanges Discord's OAuth code and returns a Firebase custom token.
+
+Firebase Realtime Database and the rules in `firebase/database.rules.json` are required for multiplayer. Deploy the rules after reviewing them for your security requirements.
+
 ## Play on the web (Vercel)
 
-### 1. Connect the repo to Vercel
-1. Go to [vercel.com](https://vercel.com) → **Add New Project**
-2. Import **`deathtt/koarc-sudoku`**
-3. Framework: leave as **Other** (vercel.json is already set)
-4. Build command: `npx expo export --platform web`
-5. Output directory: `dist`
-6. Click **Deploy**
+1. Import `deathtt/koarc-sudoku` into Vercel.
+2. Add the required environment variables above to the Vercel project.
+3. Build command: `npx expo export --platform web`.
+4. Output directory: `dist`.
+5. Deploy or redeploy after setting environment variables.
 
-Your game will be live at `https://koarc-sudoku-….vercel.app`
-
-### 2. Before first deploy — fill Firebase keys
-Edit `src/firebase/config.ts` with your Firebase web app config, then push.
-Without this, login and multiplayer will not work.
-
-Also set in Firebase Console:
-- Authentication → enable **Google** (and Apple if needed)
-- Realtime Database + rules from `firebase/database.rules.json`
-- Firestore + rules from `firebase/firestore.rules`
-
-### 3. Local web preview
-```bash
-npm install --legacy-peer-deps
-npx expo start --web
-```
-
-Or build static files:
-```bash
-npm run build:web
-# output is in ./dist — same folder Vercel serves
-```
-
----
+The Google and Discord buttons will now give an actionable setup error instead of sending placeholder OAuth IDs to providers.
 
 ## Mobile (App Store / Play Store)
 
-Use Expo EAS after Firebase + AdMob are configured:
+After Firebase and OAuth are configured, build with Expo EAS:
+
 ```bash
 npx eas build --platform all
 ```
-See the original setup notes in the repo history for Google/Apple/Discord login and AdMob IDs.
-
----
-
-## What works on web vs mobile
-
-| Feature              | Web (Vercel) | iOS / Android |
-|----------------------|--------------|---------------|
-| Solo daily puzzle    | Yes          | Yes           |
-| Multiplayer rooms    | Yes          | Yes           |
-| Google login         | Yes*         | Yes           |
-| Discord login        | Yes*         | Yes           |
-| Apple Sign-In        | No           | iOS only      |
-| AdMob interstitial   | No (skipped) | Yes           |
-
-\* Needs correct Firebase + OAuth redirect URIs for your Vercel domain.
-
----
-
-## Project structure
-
-```
-App.tsx
-src/
-  screens/     Home, Solo, Login, CreateRoom, PublicRooms, Room
-  components/  SudokuBoard
-  firebase/    auth, config, rooms
-  utils/       sudokuGenerator, ads (web-safe)
-firebase/      database + firestore rules
-functions/     Discord OAuth Cloud Function
-vercel.json    static web deploy config
-```
-
----
-
-**Repo:** https://github.com/deathtt/koarc-sudoku
